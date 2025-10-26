@@ -13,42 +13,45 @@ The Woodpecker CI PoC is designed to evaluate Woodpecker as a lightweight, conta
 
 ## High-Level Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                         AWS Account                          │
-│                                                              │
-│  ┌────────────────────────────────────────────────────────┐ │
-│  │                      VPC                                │ │
-│  │                                                         │ │
-│  │  ┌──────────────┐        ┌──────────────┐             │ │
-│  │  │ Public Subnet│        │Private Subnet│             │ │
-│  │  │              │        │              │             │ │
-│  │  │  ┌────────┐  │        │  ┌────────┐  │             │ │
-│  │  │  │  ALB   │  │        │  │Woodpkr │  │             │ │
-│  │  │  │        │──┼────────┼─▶│ Server │  │             │ │
-│  │  │  └────────┘  │        │  │Fargate │  │             │ │
-│  │  │              │        │  └────┬───┘  │             │ │
-│  │  └──────────────┘        │       │      │             │ │
-│  │                          │       │      │             │ │
-│  │  ┌──────────────┐        │  ┌────▼───┐  │             │ │
-│  │  │ Public Subnet│        │  │   RDS  │  │             │ │
-│  │  │   (Agents)   │        │  │PostgreS│  │             │ │
-│  │  │  ┌────────┐  │        │  └────────┘  │             │ │
-│  │  │  │Woodpkr │  │        │              │             │ │
-│  │  │  │ Agents │◀─┼────────┼──────────────┘             │ │
-│  │  │  │EC2/ECS │  │        │                            │ │
-│  │  │  └────────┘  │        │                            │ │
-│  │  └──────────────┘        └────────────────────────────┘ │
-│  │                                                         │ │
-│  └─────────────────────────────────────────────────────────┘ │
-│                                                              │
-│  ┌─────────────┐        ┌──────────────┐                    │
-│  │ CloudWatch  │        │   Secrets    │                    │
-│  │  Logs/      │        │   Manager    │                    │
-│  │  Metrics    │        │              │                    │
-│  └─────────────┘        └──────────────┘                    │
-│                                                              │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+graph TB
+    subgraph AWS["AWS Account"]
+        subgraph VPC["VPC"]
+            subgraph PublicSubnet1["Public Subnet"]
+                ALB["Application Load Balancer"]
+            end
+
+            subgraph PrivateSubnet1["Private Subnet"]
+                Server["Woodpecker Server<br/>(Fargate)"]
+                RDS["RDS PostgreSQL<br/>(Database)"]
+            end
+
+            subgraph PublicSubnet2["Public Subnet (Agents)"]
+                ECSAgents["ECS Agents<br/>(Docker builds)"]
+                FargateAgents["Fargate Agents<br/>(Non-Docker tasks)"]
+            end
+        end
+
+        CloudWatch["CloudWatch<br/>(Logs/Metrics)"]
+        Secrets["Secrets Manager"]
+    end
+
+    Internet["Internet"] --> ALB
+    ALB --> Server
+    Server --> RDS
+    Server -.-> ECSAgents
+    Server -.-> FargateAgents
+    Server --> Secrets
+    Server --> CloudWatch
+    ECSAgents --> CloudWatch
+    FargateAgents --> CloudWatch
+
+    style Server fill:#FF9900
+    style ECSAgents fill:#FF9900
+    style FargateAgents fill:#FF9900
+    style RDS fill:#527FFF
+    style CloudWatch fill:#FF4F8B
+    style Secrets fill:#DD344C
 ```
 
 ## Components
@@ -69,20 +72,22 @@ The Woodpecker CI PoC is designed to evaluate Woodpecker as a lightweight, conta
 - Pay only for compute used
 - Simplified operations
 
-### Woodpecker Agents (EC2/ECS)
+### Woodpecker Agents (Hybrid ECS/Fargate)
 
 - **Purpose**: Execute CI/CD pipeline jobs
-- **Deployment**: EC2 instances or ECS tasks
+- **Deployment**:
+  - **ECS agents** (on EC2): For Docker-in-Docker workloads (building container images)
+  - **Fargate agents**: For non-Docker tasks (tests, deployments, scripts)
 - **Responsibilities**:
   - Pull and execute pipeline steps
-  - Build Docker images
+  - Build Docker images (ECS only)
   - Run tests and deployment tasks
 
-**Why EC2/ECS?**
-- More control over compute resources
-- Better Docker-in-Docker support
-- Cost-effective for consistent workloads
-- Can scale based on queue depth
+**Why Hybrid Deployment?**
+- **ECS on EC2**: Required for Docker-in-Docker support when building images
+- **Fargate**: More cost-effective and simpler for non-containerized build tasks
+- **Flexibility**: Can optimize costs by using the right compute for each workload type
+- **Scalability**: Both can scale independently based on queue depth
 
 ### Database (Amazon RDS)
 
@@ -120,6 +125,32 @@ The Woodpecker CI PoC is designed to evaluate Woodpecker as a lightweight, conta
 - Alarms for critical issues
 
 ## Data Flow
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub/GitLab
+    participant ALB as Application Load Balancer
+    participant Server as Woodpecker Server
+    participant RDS as PostgreSQL Database
+    participant Agent as Woodpecker Agent
+    participant CW as CloudWatch
+
+    GH->>ALB: Webhook (code push/PR)
+    ALB->>Server: Forward webhook
+    Server->>Server: Parse .woodpecker.yml
+    Server->>RDS: Store pipeline definition
+    Server->>Agent: Assign job to agent
+    Agent->>GH: Clone repository
+    Agent->>Agent: Execute pipeline steps<br/>(build, test, deploy)
+    Agent->>CW: Stream logs
+    Agent->>Server: Report progress
+    Agent->>Server: Report final status
+    Server->>RDS: Update pipeline state
+    Server->>GH: Update commit status
+    Server->>CW: Log metrics
+```
+
+### Pipeline Flow Steps
 
 1. **Webhook Reception**: GitHub/GitLab sends webhook to Woodpecker Server (via ALB)
 2. **Pipeline Scheduling**: Server analyzes `.woodpecker.yml` and schedules pipeline
