@@ -113,7 +113,7 @@ The PoC uses Terraform variables for configuration. You can customize settings b
 ```hcl
 # Example terraform.tfvars
 environment = "poc"
-aws_region  = "us-east-1"
+aws_region  = "eu-west-2"
 db_instance_class = "db.t3.small"
 ```
 

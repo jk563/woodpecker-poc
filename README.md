@@ -19,7 +19,9 @@ The goal of this PoC is to:
 The PoC implements a hybrid deployment model:
 
 - **Woodpecker Server**: Runs on AWS Fargate for simplified management
-- **Woodpecker Agents**: Deployed on EC2/ECS for build execution
+- **Woodpecker Agents**:
+  - ECS agents for Docker-in-Docker builds (image building tasks)
+  - Fargate agents for non-Docker workloads (tests, deployments, scripts)
 - **Database**: Amazon RDS (PostgreSQL) for state persistence
 - **Networking**: VPC with public/private subnet architecture
 - **Observability**: CloudWatch integration for logs and metrics
